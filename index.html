@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" href="icon.png" />
   <link rel="shortcut icon" type="image/png" href="icon.png" />
   <link rel="apple-touch-icon" href="icon.png" />
-  <meta name="theme-color" content="#06080f" />
+  <meta name="theme-color" content="#0b1418" />
   <meta property="og:image" content="logo.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
@@ -18,7 +18,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Space+Grotesk:wght@500;600;700&amp;family=Noto+Sans+Khmer:wght@400;600;700&amp;display=swap"
     rel="stylesheet" />
   <link rel="stylesheet" href="style.css?v=20261118a" />
-  <link rel="stylesheet" href="android.css?v=20261118c" />
+  <link rel="stylesheet" href="android.css?v=20261126a" />
   <script>try{var _lm=localStorage.getItem('dinmagic_layout');if(_lm==='phone'||_lm==='desktop')document.documentElement.classList.add('layout-'+_lm);}catch(e){}</script>
 </head>
 
@@ -68,7 +68,7 @@
         <span class="grad">ភាសាខ្មែរ</span>
       </h2>
       <p>
-        ជ្រើសវីដេអូ បកប្រែ និងកែសំឡេងនៅក្នុង browser។ សំឡេង និងអត្ថបទត្រូវផ្ញើទៅសេវា AI ដែលអ្នកជ្រើស។
+        ជ្រើសវីដេអូ → បកប្រែ → កែសំឡេង។ អត្ថបទ និងសំឡេងត្រូវផ្ញើទៅសេវា AI ដែលអ្នកជ្រើស។
       </p>
       <div class="chips">
         <span><b>✦</b> Free-tier friendly</span>
@@ -77,6 +77,15 @@
         <span><b>✦</b> Frame-accurate export</span>
       </div>
     </section>
+    <div class="studio-toolbar">
+      <span class="toolbar-label">របៀបបង្ហាញ</span>
+      <div class="seg" id="layoutSeg" role="group" aria-label="Layout mode">
+        <button type="button" class="segbtn" data-layout="auto">Auto</button>
+        <button type="button" class="segbtn" data-layout="phone">📱 Phone</button>
+        <button type="button" class="segbtn" data-layout="desktop">🖥️ Desktop</button>
+      </div>
+      <span class="note" id="layoutHint">Auto រៀបតាមទំហំអេក្រង់។ ទូរស័ព្ទប្រើមួយជួរឈរ ងាយអាន និងចុច។</span>
+    </div>
     <div class="layout">
       <aside id="settings">
         <details class="card setup-card" id="setupCard" open>
@@ -87,13 +96,13 @@
           <div class="setup-content">
           <div class="tabs">
             <button class="on" data-tab="prov">
-              API Key
+              <span class="tab-ico" aria-hidden="true">🔑</span> API Key
             </button>
             <button data-tab="pipe">
-              សំឡេង
+              <span class="tab-ico" aria-hidden="true">🎙</span> សំឡេង
             </button>
             <button data-tab="subs">
-              អត្ថបទ
+              <span class="tab-ico" aria-hidden="true">📝</span> អត្ថបទ
             </button>
           </div>
           <section class="panel" id="tab-prov">
@@ -313,13 +322,6 @@ gemini-2.0-flash-exp</textarea>
                 High quality Gemini voice models for natural Khmer video dubbing. Each subtitle line is timed to match the video.
               </p>
             </div>
-            <label class="f">Layout</label>
-            <div class="seg" id="layoutSeg" role="group" aria-label="Layout mode">
-              <button type="button" class="segbtn" data-layout="auto">Auto</button>
-              <button type="button" class="segbtn" data-layout="phone">📱 Phone</button>
-              <button type="button" class="segbtn" data-layout="desktop">🖥️ Desktop</button>
-            </div>
-            <p class="note" id="layoutHint">Auto រៀបតាមទំហំអេក្រង់។ ទូរស័ព្ទតូចប្រើមួយជួរឈរ ដើម្បីងាយអាន និងចុច។</p>
           </section>
           <section class="panel" id="tab-subs" hidden="">
             <p class="note" style="margin:0 0 10px">
@@ -545,7 +547,7 @@ gemini-2.0-flash-exp</textarea>
   <div class="toast" id="toast" role="status" aria-live="polite">
   </div>
   <script src="app.js?v=d01173f8"></script>
-  <script src="android.js?v=20261118c"></script>
+  <script src="android.js?v=20261126a"></script>
 </body>
 
 </html>
