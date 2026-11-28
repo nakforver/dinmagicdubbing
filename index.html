@@ -600,6 +600,375 @@ gemini-2.0-flash-exp</textarea>
     load();
   })();
   </script>
+
+  <script>
+  // Transcript speaker-label helper (added 2026-11-28): reads the SRT
+  // from #srtText, asks the gateway (/speakers) to label speakers with
+  // Gemini, and wraps fetch so /tts requests carry the speaker_id.
+  // Talks only to the gateway; never touches app.js or its elements.
+/*
+ * dinmagicdubbing transcript speaker-label helper.
+ * Place AFTER android.js. Does not read, edit, or touch app.js.
+ * ES5-style syntax; all failures are contained so the app keeps working.
+ * Requires the existing gateway POST /speaker-map and /tts speaker_id support.
+ */
+(function () {
+  'use strict';
+  try {
+    var GATEWAY = 'https://khmer-voice.fastapicloud.dev';
+    var SPEAKERS_URL = GATEWAY + '/speakers';
+    var SPEAKER_MAP_URL = GATEWAY + '/speaker-map';
+    var TTS_URL = GATEWAY + '/tts';
+    var originalFetch = window.fetch;
+    var successfulTranscript = null;
+    var labeling = false;
+    var activeLines = [];
+    var activeSpeakers = {};
+    var exactMap = {};
+    var statusNode = null;
+    var reviewNode = null;
+    var debounceTimer = null;
+    var lastRawTranscript = null;
+    var voiceOptions = [
+      ['m-adult', 'ប្រុសពេញវ័យ'],
+      ['f-mid', 'ស្រីវ័យកណ្ដាល'],
+      ['child-young', 'ក្មេង'],
+      ['child-12', 'ក្មេងអាយុ 12'],
+      ['m-elder', 'ប្រុសវ័យចាស់'],
+      ['elder-50', 'ប្រុសអាយុ 50+'],
+      ['sister', 'សំឡេងប្អូនស្រី']
+    ];
+
+    function byId(id) {
+      try { return document.getElementById(id); } catch (e) { return null; }
+    }
+
+    function ensureUi() {
+      if (statusNode && statusNode.parentNode) return;
+      var host = byId('voiceNote') || byId('list') || byId('srtText');
+      if (!host || !host.parentNode) return;
+      statusNode = document.createElement('div');
+      statusNode.id = 'smartSpeakerStatus';
+      statusNode.style.cssText = 'margin:8px 0;padding:7px 9px;border:1px solid #bbb;border-radius:7px;font-size:13px;line-height:1.5;';
+      host.parentNode.insertBefore(statusNode, host.nextSibling);
+      reviewNode = document.createElement('div');
+      reviewNode.id = 'smartSpeakerReview';
+      reviewNode.style.cssText = 'margin:6px 0;font-size:13px;line-height:1.5;';
+      statusNode.parentNode.insertBefore(reviewNode, statusNode.nextSibling);
+    }
+
+    function setStatus(message, isError) {
+      ensureUi();
+      if (!statusNode) return;
+      statusNode.textContent = message;
+      statusNode.style.color = isError ? '#b42318' : '';
+    }
+
+    function parseSrt(raw) {
+      var blocks, result = [], i, rows, timeIndex, text, gender, match;
+      raw = String(raw || '').replace(/^\uFEFF/, '').replace(/\r/g, '');
+      blocks = raw.split(/\n\s*\n/);
+      for (i = 0; i < blocks.length; i += 1) {
+        rows = blocks[i].split('\n');
+        timeIndex = -1;
+        for (var j = 0; j < rows.length; j += 1) {
+          if (/^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/.test(rows[j])) {
+            timeIndex = j;
+            break;
+          }
+        }
+        if (timeIndex < 0) continue;
+        text = rows.slice(timeIndex + 1).join('\n').replace(/^\s+|\s+$/g, '');
+        if (!text) continue;
+        gender = 'u';
+        match = text.match(/^\s*\[(M|F)\]\s*/i);
+        if (match) {
+          gender = match[1].toLowerCase() === 'm' ? 'm' : 'f';
+          text = text.substring(match[0].length).replace(/^\s+|\s+$/g, '');
+        }
+        if (text) result.push({ text: text, gender: gender });
+      }
+      return result;
+    }
+
+    function getTranscript() {
+      var area = byId('srtText');
+      var raw = area ? String(area.value || '') : '';
+      return { raw: raw, lines: parseSrt(raw) };
+    }
+
+    function getApiKey() {
+      var area = byId('key');
+      var value = area ? String(area.value || '') : '';
+      var parts = value.split(/\r?\n/);
+      for (var i = 0; i < parts.length; i += 1) {
+        if (parts[i].replace(/\s/g, '')) return parts[i].replace(/^\s+|\s+$/g, '');
+      }
+      return '';
+    }
+
+    function rebuildTextMap() {
+      exactMap = {};
+      for (var i = 0; i < activeLines.length; i += 1) {
+        var key = activeLines[i].text;
+        if (typeof exactMap[key] === 'undefined') exactMap[key] = activeLines[i].speaker_id;
+      }
+    }
+
+    function findSpeakerId(text) {
+      var value = String(text || '').replace(/^\s+|\s+$/g, '');
+      var i, lineText;
+      if (!value) return null;
+      if (Object.prototype.hasOwnProperty.call(exactMap, value)) return exactMap[value];
+      for (i = 0; i < activeLines.length; i += 1) {
+        lineText = activeLines[i].text;
+        // The app may send a chunk of a subtitle cue (e.g. 140/60/28 chars).
+        // Match only when the request chunk is contained in the cue text.
+        if (value.length >= 2 && lineText.indexOf(value) !== -1) return activeLines[i].speaker_id;
+      }
+      return null;
+    }
+
+    function makeSelect(currentValue, onChange) {
+      var select = document.createElement('select');
+      for (var i = 0; i < voiceOptions.length; i += 1) {
+        var option = document.createElement('option');
+        option.value = voiceOptions[i][0];
+        option.textContent = voiceOptions[i][1] + ' (' + voiceOptions[i][0] + ')';
+        if (option.value === currentValue) option.selected = true;
+        select.appendChild(option);
+      }
+      select.addEventListener('change', function () { onChange(select.value); });
+      return select;
+    }
+
+    function renderReview() {
+      var id, speaker, label, select, details, summary, table, row, cell, lineSelect, applyButton;
+      if (!reviewNode) return;
+      while (reviewNode.firstChild) reviewNode.removeChild(reviewNode.firstChild);
+      if (!activeLines.length) return;
+
+      details = document.createElement('details');
+      summary = document.createElement('summary');
+      summary.textContent = 'ពិនិត្យ និងកែតម្រូវស្លាកតួអង្គ (' + activeLines.length + ' បន្ទាត់)';
+      details.appendChild(summary);
+
+      var speakerBox = document.createElement('div');
+      speakerBox.style.cssText = 'padding:6px 0;';
+      for (id in activeSpeakers) {
+        if (!Object.prototype.hasOwnProperty.call(activeSpeakers, id)) continue;
+        speaker = activeSpeakers[id];
+        label = document.createElement('div');
+        label.style.cssText = 'margin:5px 0;';
+        label.appendChild(document.createTextNode(id + ' — ' + (speaker.gender || 'unknown') + ', ' + (speaker.age_group || 'unknown') + ': '));
+        select = makeSelect(speaker.voice, (function (speakerId) {
+          return function (newVoice) { activeSpeakers[speakerId].voice = newVoice; };
+        }(id)));
+        label.appendChild(select);
+        speakerBox.appendChild(label);
+      }
+      details.appendChild(speakerBox);
+
+      table = document.createElement('div');
+      table.style.cssText = 'max-height:240px;overflow:auto;border-top:1px solid #ddd;padding-top:5px;';
+      for (var i = 0; i < activeLines.length; i += 1) {
+        row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:6px;align-items:center;margin:4px 0;';
+        cell = document.createElement('span');
+        cell.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
+        cell.textContent = (i + 1) + '. ' + activeLines[i].text.substring(0, 100);
+        row.appendChild(cell);
+        lineSelect = document.createElement('select');
+        for (id in activeSpeakers) {
+          if (Object.prototype.hasOwnProperty.call(activeSpeakers, id)) {
+            var opt = document.createElement('option');
+            opt.value = id;
+            opt.textContent = id;
+            if (id === activeLines[i].speaker_id) opt.selected = true;
+            lineSelect.appendChild(opt);
+          }
+        }
+        (function (lineIndex, control) {
+          control.addEventListener('change', function () {
+            activeLines[lineIndex].speaker_id = control.value;
+            rebuildTextMap();
+          });
+        }(i, lineSelect));
+        row.appendChild(lineSelect);
+        table.appendChild(row);
+      }
+      details.appendChild(table);
+
+      applyButton = document.createElement('button');
+      applyButton.type = 'button';
+      applyButton.textContent = 'រក្សាទុកការកែតម្រូវសំឡេង';
+      applyButton.style.cssText = 'margin:8px 0;padding:6px 10px;';
+      applyButton.addEventListener('click', function () {
+        var mapping = {}, key;
+        for (key in activeSpeakers) {
+          if (Object.prototype.hasOwnProperty.call(activeSpeakers, key)) mapping[key] = activeSpeakers[key].voice;
+        }
+        try {
+          originalFetch.call(window, SPEAKER_MAP_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mapping: mapping })
+          }).then(function (response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            setStatus('បានរក្សាទុកការកែតម្រូវ។ សូម generate ម្តងទៀត ដើម្បីឱ្យបន្ទាត់បន្ទាប់ប្រើសំឡេងថ្មី។', false);
+          }).catch(function (error) {
+            setStatus('រក្សាទុកការកែតម្រូវមិនបាន៖ ' + error.message, true);
+          });
+        } catch (e) {
+          setStatus('រក្សាទុកការកែតម្រូវមិនបាន។', true);
+        }
+      });
+      details.appendChild(applyButton);
+      reviewNode.appendChild(details);
+    }
+
+    function labelTranscript(force) {
+      var data = getTranscript();
+      var key = getApiKey();
+      if (!data.raw || !data.lines.length) return;
+      if (!key) {
+        setStatus('សូមបញ្ចូល Gemini API Key នៅក្នុងប្រអប់ #key ជាមុនសិន។', true);
+        return;
+      }
+      if (labeling) return;
+      if (!force && successfulTranscript === data.raw) return;
+      labeling = true;
+      lastRawTranscript = data.raw;
+      setStatus('កំពុងដាក់ស្លាកតួអង្គ…', false);
+
+      try {
+        originalFetch.call(window, SPEAKERS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lines: data.lines, api_key: key })
+        }).then(function (response) {
+          return response.text().then(function (text) {
+            var parsed;
+            try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+            if (!response.ok) {
+              var message = parsed && (parsed.detail || parsed.error) ? (parsed.detail || parsed.error) : ('HTTP ' + response.status);
+              throw new Error(message);
+            }
+            if (!parsed || !parsed.speakers || !parsed.lines || parsed.lines.length !== data.lines.length) {
+              throw new Error('Gateway returned an invalid speaker-label response');
+            }
+            activeSpeakers = parsed.speakers;
+            activeLines = [];
+            for (var i = 0; i < data.lines.length; i += 1) {
+              var assignment = parsed.lines[i];
+              if (!assignment || assignment.index !== i || !activeSpeakers[assignment.speaker_id]) {
+                throw new Error('Speaker assignment validation failed at line ' + (i + 1));
+              }
+              activeLines.push({ text: data.lines[i].text, gender: data.lines[i].gender, speaker_id: assignment.speaker_id, index: i });
+            }
+            rebuildTextMap();
+            successfulTranscript = data.raw;
+            renderReview();
+            var summaryParts = [];
+            for (var sid in activeSpeakers) {
+              if (Object.prototype.hasOwnProperty.call(activeSpeakers, sid)) {
+                var sp = activeSpeakers[sid];
+                var ageKm = sp.age_group === 'child' ? 'ក្មេង' : (sp.age_group === 'older' ? 'មនុស្សចាស់' : (sp.age_group === 'adult' ? 'មនុស្សធំ' : 'មិនច្បាស់'));
+                summaryParts.push(sid + ' = ' + ageKm + ' (' + sp.voice + ')');
+              }
+            }
+            setStatus('តួអង្គ៖ ' + summaryParts.join('； '), false);
+          });
+        }).catch(function (error) {
+          setStatus('ដាក់ស្លាកតួអង្គមិនបាន៖ ' + (error && error.message ? error.message : 'unknown error') + '។ អាចចុច Retry ដើម្បីសាកម្ដងទៀត។', true);
+          var retry = document.createElement('button');
+          retry.type = 'button';
+          retry.textContent = 'Retry';
+          retry.style.cssText = 'margin-left:8px;padding:3px 8px;';
+          retry.addEventListener('click', function () { labelTranscript(true); });
+          if (statusNode) statusNode.appendChild(retry);
+        }).then(function () {
+          labeling = false;
+          var latest = getTranscript();
+          if (latest.raw && latest.raw !== lastRawTranscript) scheduleLabel();
+        });
+      } catch (e) {
+        labeling = false;
+        setStatus('Speaker helper error: ' + e.message, true);
+      }
+    }
+
+    function scheduleLabel() {
+      try {
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(function () { labelTranscript(false); }, 800);
+      } catch (e) {}
+    }
+
+    // Install fetch wrapper. Only a plain JSON POST to this gateway's /tts
+    // endpoint is inspected; all other fetch calls pass through untouched.
+    if (typeof originalFetch === 'function') {
+      window.fetch = function (input, init) {
+        try {
+          var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+          var method = (init && init.method) || (input && input.method) || 'GET';
+          var body = init && typeof init.body === 'string' ? init.body : null;
+          var cleanUrl = String(url).split('?')[0].replace(/([^:])\/+/g, '$1').replace(/\/+$/, '');
+          if (String(method).toUpperCase() === 'POST' && cleanUrl === TTS_URL && body) {
+            var payload = JSON.parse(body);
+            if (payload && typeof payload.text === 'string') {
+              var speakerId = findSpeakerId(payload.text);
+              if (speakerId) {
+                payload.speaker_id = speakerId;
+                var newInit = {};
+                var prop;
+                for (prop in init) if (Object.prototype.hasOwnProperty.call(init, prop)) newInit[prop] = init[prop];
+                newInit.body = JSON.stringify(payload);
+                return originalFetch.call(this, input, newInit);
+              }
+            }
+          }
+        } catch (e) {
+          // Fail open: never block the app's original request.
+        }
+        return originalFetch.apply(this, arguments);
+      };
+    }
+
+    function start() {
+      try {
+        ensureUi();
+        var srt = byId('srtText');
+        var key = byId('key');
+        var list = byId('list');
+        if (srt) {
+          srt.addEventListener('input', scheduleLabel);
+          srt.addEventListener('change', scheduleLabel);
+        }
+        if (key) {
+          key.addEventListener('input', scheduleLabel);
+          key.addEventListener('change', scheduleLabel);
+        }
+        if (list && typeof MutationObserver !== 'undefined') {
+          var observer = new MutationObserver(function () { scheduleLabel(); });
+          observer.observe(list, { childList: true, subtree: true, characterData: true });
+        }
+        scheduleLabel();
+      } catch (e) {
+        // Helper is optional; app remains operational without it.
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
+  } catch (fatal) {
+    // Never throw into the host app.
+  }
+}());
+  </script>
 </body>
 
 </html>
