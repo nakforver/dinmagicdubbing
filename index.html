@@ -199,6 +199,17 @@ gemini-1.5-pro-latest</textarea>
                 </button>
                 <span class="note" id="etestmsg" style="margin:0">Paste your Worker link above, then press Test.</span>
               </div>
+              <div id="clonePicker" style="margin-top:12px">
+                <label class="f">សំឡេង Clone — ជ្រើសតាមវីដេអូ</label>
+                <label class="f" for="cloneMale">♂ Piseth ប្រើសំឡេង</label>
+                <select id="cloneMale"></select>
+                <label class="f" for="cloneFemale" style="margin-top:8px">♀ Sreymom ប្រើសំឡេង</label>
+                <select id="cloneFemale"></select>
+                <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+                  <button class="b" id="cloneSave" type="button">រក្សាទុកសំឡេង</button>
+                  <span class="note" id="cloneMsg" style="margin:0"></span>
+                </div>
+              </div>
             </div>
             <div id="v-gemini">
               <label class="f" for="vname">
@@ -548,6 +559,45 @@ gemini-2.0-flash-exp</textarea>
   </div>
   <script src="app.js?v=d01173f8"></script>
   <script src="android.js?v=20261126a"></script>
+  <script>
+  // Clone voice-pair picker (added 2026-11-28): picks which of the 7 Kaggle
+  // clone voices the app's ♂ Piseth / ♀ Sreymom buttons use for each video.
+  // Talks only to the gateway; never touches app.js or its elements.
+  (function () {
+    var GW = "https://khmer-voice.fastapicloud.dev";
+    var male = document.getElementById("cloneMale");
+    var female = document.getElementById("cloneFemale");
+    var msg = document.getElementById("cloneMsg");
+    var save = document.getElementById("cloneSave");
+    if (!male || !female || !msg || !save) return;
+    function fill(sel, voices, current) {
+      sel.innerHTML = "";
+      voices.forEach(function (v) {
+        var o = document.createElement("option");
+        o.value = v.id; o.textContent = v.label + " (" + v.id + ")";
+        if (v.id === current) o.selected = true;
+        sel.appendChild(o);
+      });
+    }
+    function load() {
+      msg.textContent = "កំពុងផ្ទុកសំឡេង…";
+      fetch(GW + "/voices").then(function (r) { return r.json(); }).then(function (d) {
+        fill(male, d.voices, d.map["km-KH-PisethNeural"]);
+        fill(female, d.voices, d.map["km-KH-SreymomNeural"]);
+        msg.textContent = "";
+      }).catch(function () { msg.textContent = "ផ្ទុកសំឡេងមិនបាន — សាកល្បងម្តងទៀត"; });
+    }
+    save.addEventListener("click", function () {
+      msg.textContent = "កំពុងរក្សាទុក…";
+      fetch(GW + "/voice-map", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ piseth: male.value, sreymom: female.value }) })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (x) { msg.textContent = x.ok ? "រក្សាទុករួច ✓" : ("ខុស៖ " + (x.d.detail || "unknown")); })
+        .catch(function () { msg.textContent = "រក្សាទុកមិនបាន — សាកល្បងម្តងទៀត"; });
+    });
+    load();
+  })();
+  </script>
 </body>
 
 </html>
