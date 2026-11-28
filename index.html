@@ -949,6 +949,53 @@ gemini-2.0-flash-exp</textarea>
   }
 }());
   </script>
+  <script>
+/* Model-list fix (2026-11-28): force current Gemini models.
+   app.js repopulates #model with its built-in 39-model default
+   (starting with retired gemini-3.6-flash, retired 2026-11-19)
+   on every load, so the index.html default is ignored and a
+   manual delete just comes back. This replaces that list with
+   the current working models and saves it via input events. */
+(function () {
+  try {
+    var MODELS = [
+      'gemini-3-flash-preview',
+      'gemini-3.1-flash-lite',
+      'gemini-3.1-flash-lite-preview',
+      'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+      'gemini-3.7-flash'
+    ].join('\n');
+
+    function apply() {
+      var ta = document.getElementById('model');
+      if (!ta) return;
+      if (document.activeElement === ta) return; // never fight the user while typing
+      var v = ta.value || '';
+      if (v !== MODELS && (v.indexOf('gemini-3.6-flash') !== -1 || v.trim() === '')) {
+        ta.value = MODELS;
+        try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+        try { ta.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+      }
+    }
+
+    function start() {
+      setTimeout(apply, 500);
+      setTimeout(apply, 1500);
+      setTimeout(apply, 3000);
+      setInterval(apply, 5000);
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
+  } catch (e) {}
+}());
+  </script>
 </body>
 
 </html>
