@@ -607,6 +607,7 @@ gemini-2.0-flash-exp</textarea>
     var exactMap = {};
     var statusNode = null;
     var reviewNode = null;
+    var labelButton = null;
     var debounceTimer = null;
     var lastRawTranscript = null;
     var voiceOptions = [
@@ -631,10 +632,20 @@ gemini-2.0-flash-exp</textarea>
       statusNode.id = 'smartSpeakerStatus';
       statusNode.style.cssText = 'margin:8px 0;padding:7px 9px;border:1px solid #bbb;border-radius:7px;font-size:13px;line-height:1.5;';
       host.parentNode.insertBefore(statusNode, host.nextSibling);
+      // Manual trigger: the auto-label only fires when the transcript
+      // changes, so give the user a button to label on demand (e.g.
+      // after the transcript is ready and the key is in #key).
+      labelButton = document.createElement('button');
+      labelButton.type = 'button';
+      labelButton.id = 'smartSpeakerLabelBtn';
+      labelButton.textContent = 'ដាក់ស្លាកតួអង្គ';
+      labelButton.style.cssText = 'margin:6px 0;padding:6px 12px;';
+      labelButton.addEventListener('click', function () { labelTranscript(true); });
+      statusNode.parentNode.insertBefore(labelButton, statusNode.nextSibling);
       reviewNode = document.createElement('div');
       reviewNode.id = 'smartSpeakerReview';
       reviewNode.style.cssText = 'margin:6px 0;font-size:13px;line-height:1.5;';
-      statusNode.parentNode.insertBefore(reviewNode, statusNode.nextSibling);
+      statusNode.parentNode.insertBefore(reviewNode, labelButton.nextSibling);
     }
 
     function setStatus(message, isError) {
@@ -674,7 +685,51 @@ gemini-2.0-flash-exp</textarea>
     function getTranscript() {
       var area = byId('srtText');
       var raw = area ? String(area.value || '') : '';
-      return { raw: raw, lines: parseSrt(raw) };
+      var lines = parseSrt(raw);
+      if (lines.length) return { raw: raw, lines: lines };
+      // Fallback: the live transcript renders into #list rows. #srtText
+      // is only filled when IMPORTING a subtitle file, so during a
+      // normal video transcription it stays empty and the labeler
+      // found nothing to label (this is why labeling never ran).
+      var listLines = getTranscriptFromList();
+      var joined = '';
+      for (var i = 0; i < listLines.length; i += 1) {
+        joined += (i ? '\n' : '') + listLines[i].text;
+      }
+      return { raw: joined, lines: listLines };
+    }
+
+    // Read the live subtitle rows from #list (rendered by app.js).
+    // Each row has a timestamp, a gender toggle (Piseth/Sreymom) and
+    // the subtitle text (usually in a textarea/input). Gender comes
+    // from the toggle label, not from the text.
+    function getTranscriptFromList() {
+      var list = byId('list');
+      var result = [];
+      if (!list) return result;
+      var rows = list.children || [];
+      for (var i = 0; i < rows.length; i += 1) {
+        var row = rows[i];
+        var rowText = row.textContent || '';
+        var gender = 'u';
+        if (/Sreymom|♀/.test(rowText)) gender = 'f';
+        else if (/Piseth|♂/.test(rowText)) gender = 'm';
+        var text = '';
+        var inputs = row.querySelectorAll ? row.querySelectorAll('textarea, input[type="text"]') : [];
+        for (var k = 0; k < inputs.length; k += 1) {
+          var v = String(inputs[k].value || '').replace(/^\s+|\s+$/g, '');
+          if (v) { text = v; break; }
+        }
+        if (!text) {
+          text = rowText
+            .replace(/\d{2}:\d{2}(:\d{2})?/g, ' ')
+            .replace(/Piseth|Sreymom|♂|♀/g, ' ')
+            .replace(/^\s+|\s+$/g, '')
+            .replace(/\s+/g, ' ');
+        }
+        if (text) result.push({ text: text, gender: gender });
+      }
+      return result;
     }
 
     function getApiKey() {
