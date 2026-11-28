@@ -604,6 +604,8 @@ gemini-2.0-flash-exp</textarea>
     var labeling = false;
     var activeLines = [];
     var activeSpeakers = {};
+    var activeUncertain = [];
+    var activeVerified = false;
     var exactMap = {};
     var statusNode = null;
     var reviewNode = null;
@@ -795,7 +797,11 @@ gemini-2.0-flash-exp</textarea>
         speaker = activeSpeakers[id];
         label = document.createElement('div');
         label.style.cssText = 'margin:5px 0;';
-        label.appendChild(document.createTextNode(id + ' — ' + (speaker.gender || 'unknown') + ', ' + (speaker.age_group || 'unknown') + ': '));
+        var confText = speaker.confidence === 'high' ? 'ទំនុកចិត្តខ្ពស់' : (speaker.confidence === 'low' ? 'ត្រូវពិនិត្យ' : 'មិនច្បាស់');
+        var labelText = id + ' — ' + (speaker.gender || 'unknown') + ', ' + (speaker.age_group || 'unknown') + ' (' + confText + ')';
+        if (speaker.confidence_reason) labelText += ' — ' + speaker.confidence_reason;
+        labelText += ': ';
+        label.appendChild(document.createTextNode(labelText));
         select = makeSelect(speaker.voice, (function (speakerId) {
           return function (newVoice) { activeSpeakers[speakerId].voice = newVoice; };
         }(id)));
@@ -804,14 +810,36 @@ gemini-2.0-flash-exp</textarea>
       }
       details.appendChild(speakerBox);
 
+      // Hybrid verification: show only the lines Gemini flagged as uncertain,
+      // so the user checks a few lines instead of all 69-100.
+      if (activeUncertain.length) {
+        var warnBox = document.createElement('div');
+        warnBox.style.cssText = 'padding:6px;border:1px solid #e0a800;background:#fff8e1;border-radius:4px;margin:4px 0;';
+        var warnTitle = document.createElement('div');
+        warnTitle.style.cssText = 'font-weight:bold;';
+        warnTitle.textContent = 'បន្ទាត់ដែលត្រូវពិនិត្យ (' + activeUncertain.length + ')៖';
+        warnBox.appendChild(warnTitle);
+        for (var u = 0; u < activeUncertain.length; u += 1) {
+          var w = document.createElement('div');
+          var lineNo = activeUncertain[u].index + 1;
+          w.textContent = 'បន្ទាត់ ' + lineNo + '៖ ' + (activeUncertain[u].reason || '');
+          warnBox.appendChild(w);
+        }
+        details.appendChild(warnBox);
+      }
+
+      var uncertainSet = {};
+      for (var u2 = 0; u2 < activeUncertain.length; u2 += 1) uncertainSet[activeUncertain[u2].index] = true;
+
       table = document.createElement('div');
       table.style.cssText = 'max-height:240px;overflow:auto;border-top:1px solid #ddd;padding-top:5px;';
       for (var i = 0; i < activeLines.length; i += 1) {
         row = document.createElement('div');
         row.style.cssText = 'display:flex;gap:6px;align-items:center;margin:4px 0;';
+        if (uncertainSet[i]) row.style.background = '#fff8e1';
         cell = document.createElement('span');
         cell.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
-        cell.textContent = (i + 1) + '. ' + activeLines[i].text.substring(0, 100);
+        cell.textContent = (uncertainSet[i] ? '⚠ ' : '') + (i + 1) + '. ' + activeLines[i].text.substring(0, 100);
         row.appendChild(cell);
         lineSelect = document.createElement('select');
         for (id in activeSpeakers) {
@@ -893,6 +921,14 @@ gemini-2.0-flash-exp</textarea>
               throw new Error('Gateway returned an invalid speaker-label response');
             }
             activeSpeakers = parsed.speakers;
+            activeUncertain = [];
+            if (parsed.uncertain_lines && parsed.uncertain_lines.length) {
+              for (var u3 = 0; u3 < parsed.uncertain_lines.length; u3 += 1) {
+                var ue = parsed.uncertain_lines[u3];
+                if (ue && typeof ue.index === 'number') activeUncertain.push({ index: ue.index, reason: ue.reason || '' });
+              }
+            }
+            activeVerified = !!parsed.verified;
             activeLines = [];
             for (var i = 0; i < data.lines.length; i += 1) {
               var assignment = parsed.lines[i];
@@ -912,7 +948,10 @@ gemini-2.0-flash-exp</textarea>
                 summaryParts.push(sid + ' = ' + ageKm + ' (' + sp.voice + ')');
               }
             }
-            setStatus('តួអង្គ៖ ' + summaryParts.join('； '), false);
+            var statusText = 'តួអង្គ៖ ' + summaryParts.join('； ');
+            if (activeUncertain.length) statusText += ' — មាន ' + activeUncertain.length + ' បន្ទាត់ត្រូវពិនិត្យ';
+            else if (activeVerified) statusText += ' — បានផ្ទៀងផ្ទាត់ហើយ';
+            setStatus(statusText, false);
           });
         }).catch(function (error) {
           setStatus('ដាក់ស្លាកតួអង្គមិនបាន៖ ' + (error && error.message ? error.message : 'unknown error') + '។ អាចចុច Retry ដើម្បីសាកម្ដងទៀត។', true);
