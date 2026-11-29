@@ -621,6 +621,7 @@ gemini-2.0-flash-exp</textarea>
       ['elder-50', 'ប្រុសអាយុ 50+'],
       ['sister', 'សំឡេងប្អូនស្រី']
     ];
+    var STORAGE_KEY = 'dinmagic_speaker_labels_v1';
 
     function byId(id) {
       try { return document.getElementById(id); } catch (e) { return null; }
@@ -749,6 +750,44 @@ gemini-2.0-flash-exp</textarea>
       for (var i = 0; i < activeLines.length; i += 1) {
         var key = activeLines[i].text;
         if (typeof exactMap[key] === 'undefined') exactMap[key] = activeLines[i].speaker_id;
+      }
+    }
+
+    // Persist labels so a page reload does not lose the speaker map.
+    // The gateway map survives, but the browser-side text map (activeLines)
+    // is in-memory only; without this, /tts requests after a reload carry
+    // no speaker_id and labeling silently stops applying.
+    function saveLabelToStorage() {
+      try {
+        var data = { speakers: activeSpeakers, lines: [] };
+        for (var i = 0; i < activeLines.length; i += 1) {
+          data.lines.push({ text: activeLines[i].text, speaker_id: activeLines[i].speaker_id });
+        }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (e) {
+        // Storage is optional; labeling still works in-memory.
+      }
+    }
+
+    function restoreLabelFromStorage() {
+      try {
+        var raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        var data = JSON.parse(raw);
+        if (!data || !data.lines || !data.lines.length || !data.speakers) return false;
+        activeSpeakers = data.speakers;
+        activeLines = [];
+        for (var i = 0; i < data.lines.length; i += 1) {
+          var entry = data.lines[i];
+          if (entry && typeof entry.text === 'string' && activeSpeakers[entry.speaker_id]) {
+            activeLines.push({ text: entry.text, gender: 'u', speaker_id: entry.speaker_id, index: i });
+          }
+        }
+        if (!activeLines.length) return false;
+        rebuildTextMap();
+        return true;
+      } catch (e) {
+        return false;
       }
     }
 
@@ -938,6 +977,7 @@ gemini-2.0-flash-exp</textarea>
               activeLines.push({ text: data.lines[i].text, gender: data.lines[i].gender, speaker_id: assignment.speaker_id, index: i });
             }
             rebuildTextMap();
+            saveLabelToStorage();
             successfulTranscript = data.raw;
             renderReview();
             var summaryParts = [];
@@ -1012,6 +1052,11 @@ gemini-2.0-flash-exp</textarea>
     function start() {
       try {
         ensureUi();
+        // Restore labels from a previous session so /tts requests carry
+        // speaker_id immediately, even before /speakers re-runs.
+        if (restoreLabelFromStorage()) {
+          renderReview();
+        }
         var srt = byId('srtText');
         var key = byId('key');
         var list = byId('list');
