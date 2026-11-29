@@ -203,7 +203,7 @@
         editor.style.height = Math.max(narrow.matches ? 72 : 28, editor.scrollHeight) + 'px';
       }
       if (timestamp) timestamp.setAttribute('aria-label', 'ទៅម៉ោង ' + timestamp.textContent.trim());
-      if (gender) gender.setAttribute('aria-label', 'ប្ដូរសំឡេង បន្ទាត់ទី ' + (index + 1) + ': ' + gender.textContent.trim());
+      if (gender && gender.tagName === 'BUTTON') gender.setAttribute('aria-label', 'ប្ដូរសំឡេង បន្ទាត់ទី ' + (index + 1) + ': ' + gender.textContent.trim());
       if (remove) remove.setAttribute('aria-label', 'លុបបន្ទាត់ទី ' + (index + 1));
     });
   }

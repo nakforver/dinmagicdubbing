@@ -213,6 +213,7 @@ button.b, .icon, .kx { border-radius: 10px; }
 .list .srow { border-bottom-color: var(--line); }
 .tsbtn { color: var(--acc); }
 .km-ed { background: var(--card2); }
+.srow .clone-voice-select { width: auto; max-width: 10rem; }
 
 /* Focus, touch and dialogs. */
 button, a, summary, .drop { -webkit-tap-highlight-color: transparent; }
